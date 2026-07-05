@@ -1,0 +1,18 @@
+
+> lovers-memory-wall@1.0.0 dev
+> next dev --port 3001
+
+  ▲ Next.js 14.2.16
+  - Local:        http://localhost:3001
+
+ ✓ Starting...
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+ ✓ Ready in 2.3s
+ ○ Compiling / ...
+ ✓ Compiled / in 12.5s (1290 modules)
+ GET / 200 in 12960ms
+ ✓ Compiled in 539ms (642 modules)

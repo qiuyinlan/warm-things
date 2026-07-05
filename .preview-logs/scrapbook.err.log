@@ -1,0 +1,5 @@
+::1 - - [03/Jul/2026 20:04:31] "GET / HTTP/1.1" 200 -
+::1 - - [03/Jul/2026 20:04:31] "GET /styles.css HTTP/1.1" 200 -
+::1 - - [03/Jul/2026 20:04:32] "GET /script.js HTTP/1.1" 200 -
+::1 - - [03/Jul/2026 20:04:35] code 404, message File not found
+::1 - - [03/Jul/2026 20:04:35] "GET /favicon.ico HTTP/1.1" 404 -

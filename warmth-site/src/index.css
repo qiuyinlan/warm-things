@@ -1,0 +1,55 @@
+:root {
+  font-family: 'Manrope', sans-serif;
+  color: #352a25;
+  background:
+    radial-gradient(circle at top left, #fff2df 0, transparent 32%),
+    radial-gradient(circle at top right, #dff4eb 0, transparent 26%),
+    linear-gradient(180deg, #fdf5ec 0%, #fbf1e7 44%, #f9efe8 100%);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+body,
+button,
+input,
+textarea {
+  font-family: 'Manrope', sans-serif;
+}
+
+h1,
+h2 {
+  font-family: 'DM Serif Display', serif;
+  color: #2f221b;
+}
+
+button,
+input,
+textarea {
+  outline: none;
+}
+
+a {
+  color: inherit;
+}
+
+#root {
+  width: min(100%, 1360px);
+  margin: 0 auto;
+}
