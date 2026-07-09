@@ -21,6 +21,8 @@ create table if not exists public.entries (
   link_title text,
   link_description text,
   image_url text,
+  project_id uuid,
+  project_name text,
   cover_asset_id uuid,
   tags text[] not null default array['全部']::text[],
   status text not null default 'published' check (status in ('draft', 'published', 'archived')),
@@ -40,6 +42,8 @@ alter table public.entries add column if not exists summary text;
 alter table public.entries alter column title set default '';
 alter table public.entries add column if not exists link_title text;
 alter table public.entries add column if not exists link_description text;
+alter table public.entries add column if not exists project_id uuid;
+alter table public.entries add column if not exists project_name text;
 alter table public.entries add column if not exists cover_asset_id uuid;
 alter table public.entries add column if not exists status text not null default 'published';
 alter table public.entries add column if not exists visibility text not null default 'public';
@@ -72,6 +76,34 @@ begin
     alter table public.entries
       add constraint entries_visibility_check
       check (visibility in ('public', 'private', 'unlisted'));
+  end if;
+end
+$$;
+
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  name text not null,
+  summary text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.projects add column if not exists summary text not null default '';
+alter table public.projects add column if not exists updated_at timestamptz not null default now();
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'entries_project_id_fkey'
+  ) then
+    alter table public.entries
+      add constraint entries_project_id_fkey
+      foreign key (project_id)
+      references public.projects (id)
+      on delete set null;
   end if;
 end
 $$;
@@ -163,10 +195,14 @@ $$;
 
 create index if not exists entries_created_at_idx on public.entries (created_at desc);
 create index if not exists entries_display_date_idx on public.entries (display_date desc);
+create index if not exists entries_project_id_idx on public.entries (project_id);
+create index if not exists entries_project_name_idx on public.entries (project_name);
 create index if not exists entries_status_idx on public.entries (status);
 create index if not exists entries_visibility_idx on public.entries (visibility);
 create index if not exists entries_cover_asset_id_idx on public.entries (cover_asset_id);
 create index if not exists entries_tags_idx on public.entries using gin (tags);
+create index if not exists projects_user_id_idx on public.projects (user_id);
+create index if not exists projects_created_at_idx on public.projects (created_at desc);
 create index if not exists assets_entry_id_idx on public.assets (entry_id);
 create index if not exists assets_user_id_idx on public.assets (user_id);
 create index if not exists tags_user_id_slug_idx on public.tags (user_id, slug);
@@ -184,6 +220,12 @@ before update on public.assets
 for each row
 execute function public.set_updated_at();
 
+drop trigger if exists set_projects_updated_at on public.projects;
+create trigger set_projects_updated_at
+before update on public.projects
+for each row
+execute function public.set_updated_at();
+
 drop trigger if exists set_tags_updated_at on public.tags;
 create trigger set_tags_updated_at
 before update on public.tags
@@ -191,6 +233,7 @@ for each row
 execute function public.set_updated_at();
 
 alter table public.entries enable row level security;
+alter table public.projects enable row level security;
 alter table public.assets enable row level security;
 alter table public.tags enable row level security;
 alter table public.entry_tags enable row level security;
@@ -219,6 +262,34 @@ with check (auth.uid() = user_id);
 drop policy if exists "Authenticated users can delete own entries" on public.entries;
 create policy "Authenticated users can delete own entries"
 on public.entries
+for delete
+to authenticated
+using (auth.uid() = user_id);
+
+drop policy if exists "Public can read projects" on public.projects;
+create policy "Public can read projects"
+on public.projects
+for select
+using (true);
+
+drop policy if exists "Authenticated users can insert own projects" on public.projects;
+create policy "Authenticated users can insert own projects"
+on public.projects
+for insert
+to authenticated
+with check (auth.uid() = user_id);
+
+drop policy if exists "Authenticated users can update own projects" on public.projects;
+create policy "Authenticated users can update own projects"
+on public.projects
+for update
+to authenticated
+using (auth.uid() = user_id)
+with check (auth.uid() = user_id);
+
+drop policy if exists "Authenticated users can delete own projects" on public.projects;
+create policy "Authenticated users can delete own projects"
+on public.projects
 for delete
 to authenticated
 using (auth.uid() = user_id);

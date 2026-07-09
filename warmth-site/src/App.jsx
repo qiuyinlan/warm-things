@@ -12,16 +12,24 @@ import {
 import { storageBucket, supabase, supabaseEnabled } from './lib/supabase'
 import './App.css'
 
-const storageKey = 'warmth-site-entries'
+const entriesStorageKey = 'warmth-site-entries-v2'
+const projectsStorageKey = 'warmth-site-projects-v1'
+const legacyEntriesStorageKey = 'warmth-site-entries'
 
-const defaultForm = {
+const defaultEntryForm = {
   type: 'image',
   title: '',
   content: '',
   tags: '',
   linkUrl: '',
   file: null,
+  projectId: '',
   createdAt: getTodayInputValue(),
+}
+
+const defaultProjectForm = {
+  name: '',
+  summary: '',
 }
 
 const defaultAuthForm = {
@@ -68,9 +76,9 @@ function buildDemoArtwork({ title, subtitle, palette }) {
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`
 }
 
-const demoEntries = [
+const demoHomeEntries = [
   {
-    id: 'seed-1',
+    id: 'seed-home-1',
     type: 'image',
     title: '午后有风',
     content: '想把让人慢下来的颜色都留在这里，打开就会觉得今天没有白过。',
@@ -83,7 +91,7 @@ const demoEntries = [
     }),
   },
   {
-    id: 'seed-2',
+    id: 'seed-home-2',
     type: 'text',
     title: '今日便签',
     content: '认真生活的奖励，也许就是在某个普通时刻，突然被一阵风、一束光，或者一句话安慰到。',
@@ -91,7 +99,7 @@ const demoEntries = [
     createdAt: '2026-07-04T05:16:00.000Z',
   },
   {
-    id: 'seed-3',
+    id: 'seed-home-3',
     type: 'link',
     title: '想反复看的摄影灵感',
     content: '这个网站的大图节奏和留白很舒服，适合参考首页图片占比。',
@@ -99,41 +107,14 @@ const demoEntries = [
     tags: ['全部', '链接', '网站灵感'],
     createdAt: '2026-07-03T16:20:00.000Z',
   },
-  {
-    id: 'seed-4',
-    type: 'image',
-    title: '想被记住的安静',
-    content: '不是每一张图都要热闹，能让人停下来多看两秒就很好。',
-    tags: ['全部', '开心', '想记住'],
-    createdAt: '2026-07-02T14:20:00.000Z',
-    imageUrl: buildDemoArtwork({
-      title: 'Quiet Keepsake',
-      subtitle: 'Room for your own bright little things.',
-      palette: ['#f5cfdb', '#eadfff', '#d9f3ff'],
-    }),
-  },
-  {
-    id: 'seed-5',
-    type: 'image',
-    title: '晚一点也没关系',
-    content: '给自己一些缓慢的空间，把喜欢的图、想说的话、想再打开的网站收好。',
-    tags: ['全部', '风景', '收藏夹'],
-    createdAt: '2026-07-01T19:00:00.000Z',
-    imageUrl: buildDemoArtwork({
-      title: 'Slow Is Fine',
-      subtitle: 'A place that feels kind when you return.',
-      palette: ['#c9e4ff', '#dff7ef', '#fff3cb'],
-    }),
-  },
-  {
-    id: 'seed-6',
-    type: 'text',
-    title: '留给未来的自己',
-    content: '如果今天有一点点累，就把快乐先寄存在这里，等想看的时候再回来拿。',
-    tags: ['全部', '文字', '开心'],
-    createdAt: '2026-06-30T11:40:00.000Z',
-  },
 ]
+
+const demoProjectIds = new Set(['seed-project-1', 'seed-project-2'])
+const demoProjectEntryIds = new Set([
+  'seed-project-entry-1',
+  'seed-project-entry-2',
+  'seed-project-entry-3',
+])
 
 function normalizeTags(tagText, type) {
   const pieces = tagText
@@ -179,6 +160,14 @@ function isoToDateInputValue(isoString) {
   return `${year}-${month}-${day}`
 }
 
+function generateId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -212,6 +201,14 @@ function sanitizeFileName(fileName) {
 
 function formatDate(isoString) {
   return new Intl.DateTimeFormat('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date(isoString))
+}
+
+function formatTimelineDate(isoString) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
     month: 'long',
     day: 'numeric',
   }).format(new Date(isoString))
@@ -273,7 +270,7 @@ function getCustomTags(entry) {
   return (entry.tags ?? []).filter((tag) => !['全部', '文字', '链接'].includes(tag))
 }
 
-function getStoragePathFromPublicUrl(publicUrl) {
+function getProjectStoragePath(publicUrl) {
   if (!publicUrl) {
     return ''
   }
@@ -289,23 +286,113 @@ function getStoragePathFromPublicUrl(publicUrl) {
   return decodeURIComponent(path)
 }
 
-function sortEntries(entries) {
+function sortEntries(entries, direction = 'desc') {
+  const factor = direction === 'asc' ? 1 : -1
+
   return [...entries].sort((left, right) => {
+    return factor * (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime())
+  })
+}
+
+function sortProjects(projects) {
+  return [...projects].sort((left, right) => {
     return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
   })
 }
 
-function loadLocalEntries() {
+function normalizeEntry(entry) {
+  return {
+    id: entry.id ?? generateId(),
+    userId: entry.userId ?? '',
+    type: entry.type ?? 'text',
+    title: entry.title ?? '',
+    content: entry.content ?? '',
+    linkUrl: entry.linkUrl ?? '',
+    imageUrl: entry.imageUrl ?? '',
+    tags: Array.isArray(entry.tags) && entry.tags.length > 0 ? entry.tags : ['全部'],
+    projectId: entry.projectId ?? '',
+    createdAt: entry.createdAt ?? new Date().toISOString(),
+  }
+}
+
+function normalizeProject(project) {
+  return {
+    id: project.id ?? generateId(),
+    userId: project.userId ?? '',
+    name: (project.name ?? '').trim(),
+    summary: project.summary ?? '',
+    createdAt: project.createdAt ?? new Date().toISOString(),
+  }
+}
+
+function migrateLegacyEntries(legacyEntries) {
+  return {
+    entries: sortEntries(
+      legacyEntries.map((entry) =>
+        normalizeEntry({
+          ...entry,
+          projectId: '',
+        }),
+      ),
+    ),
+    projects: [],
+  }
+}
+
+function getDefaultLocalData() {
+  return {
+    entries: sortEntries(demoHomeEntries.map(normalizeEntry)),
+    projects: [],
+  }
+}
+
+function sanitizePersistedLocalData(data) {
+  const projects = data.projects
+    .map(normalizeProject)
+    .filter((project) => !demoProjectIds.has(project.id))
+
+  const projectIds = new Set(projects.map((project) => project.id))
+
+  const entries = data.entries
+    .map(normalizeEntry)
+    .filter((entry) => !demoProjectEntryIds.has(entry.id))
+    .map((entry) => ({
+      ...entry,
+      projectId: projectIds.has(entry.projectId) ? entry.projectId : '',
+    }))
+
+  return {
+    entries: sortEntries(entries),
+    projects: sortProjects(projects),
+  }
+}
+
+function loadLocalData() {
   try {
-    const saved = window.localStorage.getItem(storageKey)
-    return saved ? JSON.parse(saved) : demoEntries
+    const savedEntries = window.localStorage.getItem(entriesStorageKey)
+    const savedProjects = window.localStorage.getItem(projectsStorageKey)
+
+    if (savedEntries || savedProjects) {
+      return sanitizePersistedLocalData({
+        entries: sortEntries((savedEntries ? JSON.parse(savedEntries) : []).map(normalizeEntry)),
+        projects: sortProjects((savedProjects ? JSON.parse(savedProjects) : []).map(normalizeProject)),
+      })
+    }
+
+    const legacyEntries = window.localStorage.getItem(legacyEntriesStorageKey)
+
+    if (legacyEntries) {
+      return migrateLegacyEntries(JSON.parse(legacyEntries))
+    }
+
+    return getDefaultLocalData()
   } catch {
-    return demoEntries
+    return getDefaultLocalData()
   }
 }
 
 function toEntry(row) {
-  return {
+  return normalizeEntry({
     id: row.id,
     userId: row.user_id ?? '',
     type: row.type,
@@ -314,8 +401,19 @@ function toEntry(row) {
     linkUrl: row.link_url ?? '',
     imageUrl: row.image_url ?? '',
     tags: Array.isArray(row.tags) && row.tags.length > 0 ? row.tags : ['全部'],
+    projectId: row.project_id ?? '',
     createdAt: row.created_at,
-  }
+  })
+}
+
+function toProject(row) {
+  return normalizeProject({
+    id: row.id,
+    userId: row.user_id ?? '',
+    name: row.name ?? '',
+    summary: row.summary ?? '',
+    createdAt: row.created_at,
+  })
 }
 
 function roundedRect(context, x, y, width, height, radius) {
@@ -758,24 +856,181 @@ function FlatWall({ entries, onSelect }) {
   )
 }
 
+function getEntryTypeLabel(type) {
+  if (type === 'image') {
+    return '图片'
+  }
+
+  if (type === 'link') {
+    return '链接'
+  }
+
+  return '文字'
+}
+
+function ProjectsView({
+  projects,
+  selectedProject,
+  onSelectProject,
+  onBack,
+  onSelectEntry,
+  onCreateProject,
+  onCreateEntry,
+}) {
+  if (selectedProject) {
+    return (
+      <section className="project-detail">
+        <div className="project-detail-hero">
+          <div>
+            <button className="ghost-button" type="button" onClick={onBack}>
+              返回项目列表
+            </button>
+            <p className="eyebrow">Project Timeline</p>
+            <h1>{selectedProject.name}</h1>
+            {selectedProject.summary && <p className="project-summary">{selectedProject.summary}</p>}
+            <div className="project-meta-strip">
+              <span>{selectedProject.timelineEntries.length} 条进展</span>
+              <span>开始于 {formatTimelineDate(selectedProject.firstAt)}</span>
+              <span>最近更新 {formatTimelineDate(selectedProject.latestAt)}</span>
+            </div>
+          </div>
+
+          <div className="project-hero-actions">
+            <button
+              className="primary-button"
+              type="button"
+              onClick={() => onCreateEntry('image', selectedProject.id)}
+            >
+              上传项目图片
+            </button>
+            <button
+              className="ghost-button"
+              type="button"
+              onClick={() => onCreateEntry('text', selectedProject.id)}
+            >
+              写项目进展
+            </button>
+            <button
+              className="ghost-button"
+              type="button"
+              onClick={() => onCreateEntry('link', selectedProject.id)}
+            >
+              存项目链接
+            </button>
+          </div>
+        </div>
+
+        {selectedProject.timelineEntries.length === 0 ? (
+          <div className="empty-state">这个项目还没有进展，先上传一张图或写一段进度吧。</div>
+        ) : (
+          <div className="timeline">
+            {selectedProject.timelineEntries.map((entry, index) => (
+              <article key={entry.id} className="timeline-item" onClick={() => onSelectEntry(entry)}>
+                <div className="timeline-marker">
+                  <span>{String(index + 1).padStart(2, '0')}</span>
+                </div>
+                <div className="timeline-card">
+                  <div className="timeline-copy">
+                    <p className="timeline-date">{formatTimelineDate(entry.createdAt)}</p>
+                    <div className="timeline-title-row">
+                      <h2>{getDisplayTitle(entry) || getEntryTypeLabel(entry.type)}</h2>
+                      <span>{getEntryTypeLabel(entry.type)}</span>
+                    </div>
+                    {entry.content && <p>{entry.content}</p>}
+                    {entry.type === 'link' && entry.linkUrl && (
+                      <a
+                        className="link-button"
+                        href={entry.linkUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        直接打开
+                      </a>
+                    )}
+                  </div>
+
+                  {entry.type === 'image' && entry.imageUrl && (
+                    <img src={entry.imageUrl} alt={getEntryAlt(entry)} className="timeline-image" />
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  return (
+    <section className="project-board">
+      <div className="project-board-header">
+        <div>
+          <p className="eyebrow">Projects</p>
+          <h1>项目板块</h1>
+          <p>项目是独立于首页的。先创建项目，再在项目内部按时间记录图片、文字和链接进展。</p>
+        </div>
+
+        <button className="primary-button" type="button" onClick={onCreateProject}>
+          创建项目
+        </button>
+      </div>
+
+      {projects.length === 0 ? (
+        <div className="empty-state">还没有项目。点右上角“创建项目”，然后再进入项目里上传进展。</div>
+      ) : (
+        <div className="project-grid">
+          {projects.map((project) => (
+            <article key={project.id} className="project-card" onClick={() => onSelectProject(project.id)}>
+              <div className="project-card-cover">
+                {project.cover?.imageUrl ? (
+                  <img src={project.cover.imageUrl} alt={project.name} />
+                ) : (
+                  <div className="project-card-placeholder">{project.name.slice(0, 2)}</div>
+                )}
+              </div>
+              <div className="project-card-copy">
+                <p className="project-count">{project.timelineEntries.length} 条进展</p>
+                <h2>{project.name}</h2>
+                {project.summary && <p className="project-card-summary">{project.summary}</p>}
+                <p className="project-card-meta">
+                  最近更新 {formatDate(project.latestAt)}
+                  {project.timelineEntries.length > 0 ? `，从 ${formatDate(project.firstAt)} 开始` : ''}
+                </p>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function App() {
-  const [entries, setEntries] = useState(() => loadLocalEntries())
+  const [initialLocalData] = useState(() => loadLocalData())
+  const [entries, setEntries] = useState(initialLocalData.entries)
+  const [projects, setProjects] = useState(initialLocalData.projects)
   const [activeTag, setActiveTag] = useState('全部')
   const [activeType, setActiveType] = useState('all')
   const [viewMode, setViewMode] = useState('globe')
+  const [activeProjectId, setActiveProjectId] = useState('')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [projectModalOpen, setProjectModalOpen] = useState(false)
   const [editingEntryId, setEditingEntryId] = useState(null)
   const [authOpen, setAuthOpen] = useState(false)
   const [selectedEntry, setSelectedEntry] = useState(null)
-  const [form, setForm] = useState(defaultForm)
+  const [form, setForm] = useState(defaultEntryForm)
+  const [projectForm, setProjectForm] = useState(defaultProjectForm)
   const [authForm, setAuthForm] = useState(defaultAuthForm)
   const [authMode, setAuthMode] = useState('signin')
   const [session, setSession] = useState(null)
-  const [loadingEntries, setLoadingEntries] = useState(supabaseEnabled)
+  const [loadingData, setLoadingData] = useState(supabaseEnabled)
   const [submitting, setSubmitting] = useState(false)
+  const [projectSubmitting, setProjectSubmitting] = useState(false)
   const [deletingEntryId, setDeletingEntryId] = useState(null)
   const [authSubmitting, setAuthSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [projectError, setProjectError] = useState('')
   const [authError, setAuthError] = useState('')
   const [authSuccess, setAuthSuccess] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -810,52 +1065,66 @@ function App() {
       return
     }
 
-    window.localStorage.setItem(storageKey, JSON.stringify(entries))
-  }, [entries])
+    window.localStorage.setItem(entriesStorageKey, JSON.stringify(entries))
+    window.localStorage.setItem(projectsStorageKey, JSON.stringify(projects))
+  }, [entries, projects])
 
   useEffect(() => {
     if (!supabaseEnabled) {
-      setEntries(sortEntries(loadLocalEntries()))
-      setLoadingEntries(false)
+      const localData = loadLocalData()
+      setEntries(localData.entries)
+      setProjects(localData.projects)
+      setLoadingData(false)
       return
     }
 
     let cancelled = false
 
-    async function fetchEntries() {
-      setLoadingEntries(true)
+    async function fetchData() {
+      setLoadingData(true)
 
-      const { data, error: fetchError } = await supabase
-        .from('entries')
-        .select('*')
-        .order('created_at', { ascending: false })
+      const [entryResult, projectResult] = await Promise.all([
+        supabase.from('entries').select('*').order('created_at', { ascending: false }),
+        supabase.from('projects').select('*').order('created_at', { ascending: false }),
+      ])
 
       if (cancelled) {
         return
       }
 
-      if (fetchError) {
-        setEntries(sortEntries(loadLocalEntries()))
-        setStatusMessage('Supabase 还没有配好，先显示本地示例。')
+      if (entryResult.error || projectResult.error) {
+        const localData = loadLocalData()
+        setEntries(localData.entries)
+        setProjects(localData.projects)
+        setStatusMessage('Supabase 还没有完全配好，先显示本地示例。')
       } else {
-        setEntries((data ?? []).map(toEntry))
+        setEntries((entryResult.data ?? []).map(toEntry))
+        setProjects((projectResult.data ?? []).map(toProject))
         setStatusMessage('')
       }
 
-      setLoadingEntries(false)
+      setLoadingData(false)
     }
 
-    fetchEntries()
+    fetchData()
 
     return () => {
       cancelled = true
     }
   }, [])
 
+  const projectsById = useMemo(() => {
+    return new Map(projects.map((project) => [project.id, project]))
+  }, [projects])
+
+  const homeEntries = useMemo(() => {
+    return entries.filter((entry) => !entry.projectId)
+  }, [entries])
+
   const availableTags = useMemo(() => {
     const tagSet = new Set(['全部'])
 
-    entries.forEach((entry) => {
+    homeEntries.forEach((entry) => {
       entry.tags.forEach((tag) => {
         if (tag !== '全部' && tag !== '文字' && tag !== '链接') {
           tagSet.add(tag)
@@ -864,18 +1133,54 @@ function App() {
     })
 
     return Array.from(tagSet)
-  }, [entries])
+  }, [homeEntries])
 
   const filteredEntries = useMemo(() => {
-    return entries.filter((entry) => {
+    return homeEntries.filter((entry) => {
       const matchesTag = activeTag === '全部' || entry.tags.includes(activeTag)
       const matchesType = activeType === 'all' || entry.type === activeType
       return matchesTag && matchesType
     })
-  }, [activeTag, activeType, entries])
+  }, [activeTag, activeType, homeEntries])
+
+  const enrichedProjects = useMemo(() => {
+    return projects
+      .map((project) => {
+        const projectEntries = entries.filter((entry) => entry.projectId === project.id)
+        const latestEntries = sortEntries(projectEntries, 'desc')
+        const timelineEntries = sortEntries(projectEntries, 'asc')
+        const cover =
+          latestEntries.find((entry) => entry.type === 'image' && entry.imageUrl) ?? latestEntries[0] ?? null
+        const latestAt = latestEntries[0]?.createdAt ?? project.createdAt
+        const firstAt = timelineEntries[0]?.createdAt ?? project.createdAt
+
+        return {
+          ...project,
+          entries: latestEntries,
+          timelineEntries,
+          cover,
+          latestAt,
+          firstAt,
+        }
+      })
+      .sort((left, right) => new Date(right.latestAt).getTime() - new Date(left.latestAt).getTime())
+  }, [entries, projects])
+
+  const selectedProject = useMemo(() => {
+    return enrichedProjects.find((project) => project.id === activeProjectId) ?? null
+  }, [activeProjectId, enrichedProjects])
+
+  const composerProject = form.projectId ? projectsById.get(form.projectId) ?? selectedProject : null
 
   const handleChange = (field, value) => {
     setForm((current) => ({
+      ...current,
+      [field]: value,
+    }))
+  }
+
+  const handleProjectChange = (field, value) => {
+    setProjectForm((current) => ({
       ...current,
       [field]: value,
     }))
@@ -891,11 +1196,17 @@ function App() {
   const closeComposer = () => {
     setComposerOpen(false)
     setEditingEntryId(null)
-    setForm(defaultForm)
+    setForm(defaultEntryForm)
     setError('')
   }
 
-  const openComposerForType = (type) => {
+  const closeProjectModal = () => {
+    setProjectModalOpen(false)
+    setProjectForm(defaultProjectForm)
+    setProjectError('')
+  }
+
+  const openComposerForType = (type, projectId = '') => {
     if (supabaseEnabled && !session) {
       setAuthOpen(true)
       return
@@ -903,33 +1214,46 @@ function App() {
 
     setEditingEntryId(null)
     setError('')
-    setForm((current) => ({
-      ...defaultForm,
+    setForm({
+      ...defaultEntryForm,
       type,
-      createdAt: current.createdAt || defaultForm.createdAt,
-    }))
+      projectId,
+      createdAt: getTodayInputValue(),
+    })
     setComposerOpen(true)
   }
 
-  const openTextEditor = (entry) => {
+  const openEntryEditor = (entry) => {
     if (supabaseEnabled && !session) {
       setAuthOpen(true)
       return
     }
 
     setEditingEntryId(entry.id)
-    setError('')
     setSelectedEntry(null)
+    setError('')
     setForm({
-      type: 'text',
+      type: entry.type,
       title: entry.title ?? '',
       content: entry.content ?? '',
       tags: getCustomTags(entry).join(', '),
-      linkUrl: '',
+      linkUrl: entry.linkUrl ?? '',
       file: null,
+      projectId: entry.projectId ?? '',
       createdAt: isoToDateInputValue(entry.createdAt),
     })
     setComposerOpen(true)
+  }
+
+  const openCreateProject = () => {
+    if (supabaseEnabled && !session) {
+      setAuthOpen(true)
+      return
+    }
+
+    setProjectError('')
+    setProjectForm(defaultProjectForm)
+    setProjectModalOpen(true)
   }
 
   const handleAuthSubmit = async (event) => {
@@ -958,18 +1282,12 @@ function App() {
         setAuthSuccess('注册成功。请先去邮箱点确认链接，然后再回来登录。')
         setAuthMode('signin')
       } else {
-        setStatusMessage('登录成功，现在可以上传内容了。')
+        setStatusMessage('登录成功，现在可以开始记录了。')
         setAuthSuccess('')
         setAuthOpen(false)
       }
 
       setAuthForm(defaultAuthForm)
-      if (form.type === '__never__' && isEditingText) {
-        setStatusMessage('这段文字已经改好了。')
-      }
-      if (authMode === '__never__' && isEditingText) {
-        setStatusMessage('这段文字已经改好了。')
-      }
     } catch (caughtError) {
       const message = caughtError.message || '登录失败，请再试一次。'
 
@@ -992,23 +1310,76 @@ function App() {
     setStatusMessage('已退出登录。')
   }
 
+  const handleCreateProject = async (event) => {
+    event.preventDefault()
+    setProjectError('')
+
+    const name = projectForm.name.trim()
+    const summary = projectForm.summary.trim()
+
+    if (!name) {
+      setProjectError('先给项目起个名字吧。')
+      return
+    }
+
+    setProjectSubmitting(true)
+
+    try {
+      const nextProject = normalizeProject({
+        id: generateId(),
+        userId: session?.user.id ?? '',
+        name,
+        summary,
+        createdAt: new Date().toISOString(),
+      })
+
+      if (supabaseEnabled && session) {
+        const { data, error: insertError } = await supabase
+          .from('projects')
+          .insert({
+            user_id: session.user.id,
+            name: nextProject.name,
+            summary: nextProject.summary,
+            created_at: nextProject.createdAt,
+          })
+          .select('*')
+          .single()
+
+        if (insertError) {
+          throw insertError
+        }
+
+        setProjects((current) => sortProjects([toProject(data), ...current]))
+        setActiveProjectId(data.id)
+      } else {
+        setProjects((current) => sortProjects([nextProject, ...current]))
+        setActiveProjectId(nextProject.id)
+      }
+
+      closeProjectModal()
+      setViewMode('projects')
+      setStatusMessage('项目已经建好了，现在可以往里面继续上传进展。')
+    } catch (caughtError) {
+      setProjectError(caughtError.message || '创建项目失败，请再试一次。')
+    } finally {
+      setProjectSubmitting(false)
+    }
+  }
+
   const handleCreateEntry = async (event) => {
     event.preventDefault()
     setError('')
     const title = form.title.trim()
-    const isEditingText = editingEntryId !== null
-
-    if (!title && form.type === '__never__' && !isEditingText) {
-      setError('先给这条内容起一个名字吧。')
-      return
-    }
+    const isEditingEntry = editingEntryId !== null
+    const existingEntry = isEditingEntry ? entries.find((entry) => entry.id === editingEntryId) : null
+    const isProjectEntry = Boolean(form.projectId || existingEntry?.projectId)
 
     if (!form.content.trim() && form.type !== 'image') {
       setError('文字和链接卡片最好带一点你自己的说明。')
       return
     }
 
-    if (form.type === 'image' && !form.file) {
+    if (form.type === 'image' && !form.file && !existingEntry?.imageUrl) {
       setError('图片卡片需要先选一张图片。')
       return
     }
@@ -1026,7 +1397,7 @@ function App() {
       if (form.type === 'image' && form.file) {
         if (supabaseEnabled && session) {
           const safeFileName = sanitizeFileName(form.file.name)
-          const filePath = `${session.user.id}/${Date.now()}-${crypto.randomUUID()}-${safeFileName}`
+          const filePath = `${session.user.id}/${Date.now()}-${generateId()}-${safeFileName}`
           const { error: uploadError } = await supabase.storage
             .from(storageBucket)
             .upload(filePath, form.file, {
@@ -1047,26 +1418,30 @@ function App() {
 
       const createdAt = form.createdAt ? dateInputToIso(form.createdAt) : new Date().toISOString()
 
-      const nextEntry = {
-        id: editingEntryId ?? crypto.randomUUID(),
+      const nextEntry = normalizeEntry({
+        id: editingEntryId ?? generateId(),
         userId: session?.user.id ?? '',
         type: form.type,
         title,
         content: form.content.trim(),
         linkUrl: form.linkUrl.trim(),
-        imageUrl,
+        imageUrl: imageUrl || existingEntry?.imageUrl || '',
         tags: normalizeTags(form.tags, form.type),
+        projectId: form.projectId || existingEntry?.projectId || '',
         createdAt,
-      }
+      })
 
       if (supabaseEnabled && session) {
-        if (isEditingText) {
+        if (isEditingEntry) {
           const { data, error: updateError } = await supabase
             .from('entries')
             .update({
               title: nextEntry.title,
               content: nextEntry.content,
+              link_url: nextEntry.linkUrl || null,
+              image_url: nextEntry.imageUrl || null,
               tags: nextEntry.tags,
+              project_id: nextEntry.projectId || null,
               created_at: nextEntry.createdAt,
             })
             .eq('id', editingEntryId)
@@ -1092,6 +1467,7 @@ function App() {
               link_url: nextEntry.linkUrl || null,
               image_url: nextEntry.imageUrl || null,
               tags: nextEntry.tags,
+              project_id: nextEntry.projectId || null,
               created_at: nextEntry.createdAt,
             })
             .select('*')
@@ -1101,9 +1477,9 @@ function App() {
             throw insertError
           }
 
-          setEntries((current) => [toEntry(data), ...current])
+          setEntries((current) => sortEntries([toEntry(data), ...current]))
         }
-      } else if (isEditingText) {
+      } else if (isEditingEntry) {
         setEntries((current) =>
           sortEntries(current.map((entry) => (entry.id === editingEntryId ? nextEntry : entry))),
         )
@@ -1113,11 +1489,22 @@ function App() {
 
       closeComposer()
       setActiveType('all')
-      if (authMode === '__never__' && isEditingText) {
-        setStatusMessage('这段文字已经改好了。')
-      }
       setActiveTag('全部')
-      setStatusMessage(supabaseEnabled ? '内容已同步到云端。' : '内容已保存在当前浏览器。')
+
+      if (nextEntry.projectId) {
+        setViewMode('projects')
+        setActiveProjectId(nextEntry.projectId)
+      }
+
+      setStatusMessage(
+        isEditingEntry
+          ? '这条记录已经更新好了。'
+          : isProjectEntry
+            ? '项目进展已经记下来了。'
+            : supabaseEnabled
+              ? '首页内容已同步到云端。'
+              : '首页内容已保存在当前浏览器。',
+      )
     } catch (caughtError) {
       setError(caughtError.message || '保存失败，请再试一次。')
     } finally {
@@ -1149,7 +1536,7 @@ function App() {
           throw deleteError
         }
 
-        const storagePath = entry.type === 'image' ? getStoragePathFromPublicUrl(entry.imageUrl) : ''
+        const storagePath = entry.type === 'image' ? getProjectStoragePath(entry.imageUrl) : ''
 
         if (storagePath) {
           await supabase.storage.from(storageBucket).remove([storagePath])
@@ -1158,7 +1545,7 @@ function App() {
 
       setEntries((current) => current.filter((item) => item.id !== entry.id))
       setSelectedEntry(null)
-      setStatusMessage('这条内容已经删掉了。')
+      setStatusMessage('这条记录已经删掉了。')
     } catch (caughtError) {
       setStatusMessage(caughtError.message || '删除失败了，请再试一次。')
     } finally {
@@ -1180,16 +1567,29 @@ function App() {
           <button
             className={`toolbar-chip ${viewMode === 'globe' ? 'is-active' : ''}`}
             type="button"
-            onClick={() => setViewMode('globe')}
+            onClick={() => {
+              setViewMode('globe')
+              setActiveProjectId('')
+            }}
           >
             球体
           </button>
           <button
             className={`toolbar-chip ${viewMode === 'wall' ? 'is-active' : ''}`}
             type="button"
-            onClick={() => setViewMode('wall')}
+            onClick={() => {
+              setViewMode('wall')
+              setActiveProjectId('')
+            }}
           >
             平铺
+          </button>
+          <button
+            className={`toolbar-chip ${viewMode === 'projects' ? 'is-active' : ''}`}
+            type="button"
+            onClick={() => setViewMode('projects')}
+          >
+            项目
           </button>
         </div>
 
@@ -1212,68 +1612,97 @@ function App() {
           )}
 
           <div className="quick-actions">
-            <button
-              className="primary-button"
-              type="button"
-              onClick={() => openComposerForType('image')}
-            >
-              上传图片
-            </button>
-            <button
-              className="ghost-button"
-              type="button"
-              onClick={() => openComposerForType('text')}
-            >
-              写文字
-            </button>
-            <button
-              className="ghost-button"
-              type="button"
-              onClick={() => openComposerForType('link')}
-            >
-              存链接
-            </button>
+            {viewMode === 'projects' ? (
+              activeProjectId ? (
+                <>
+                  <button
+                    className="primary-button"
+                    type="button"
+                    onClick={() => openComposerForType('image', activeProjectId)}
+                  >
+                    上传项目图片
+                  </button>
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={() => openComposerForType('text', activeProjectId)}
+                  >
+                    写项目进展
+                  </button>
+                </>
+              ) : (
+                <button className="primary-button" type="button" onClick={openCreateProject}>
+                  创建项目
+                </button>
+              )
+            ) : (
+              <>
+                <button className="primary-button" type="button" onClick={() => openComposerForType('image')}>
+                  上传图片
+                </button>
+                <button className="ghost-button" type="button" onClick={() => openComposerForType('text')}>
+                  写文字
+                </button>
+                <button className="ghost-button" type="button" onClick={() => openComposerForType('link')}>
+                  存链接
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
 
       <section className="toolbar">
-        <div className="type-tabs" aria-label="内容类型筛选">
-          {[
-            { id: 'all', label: '全部' },
-            { id: 'image', label: '图片' },
-            { id: 'text', label: '文字' },
-            { id: 'link', label: '链接' },
-          ].map((typeOption) => (
-            <button
-              key={typeOption.id}
-              className={`toolbar-chip ${activeType === typeOption.id ? 'is-active' : ''}`}
-              type="button"
-              onClick={() => setActiveType(typeOption.id)}
-            >
-              {typeOption.label}
-            </button>
-          ))}
-        </div>
+        {viewMode !== 'projects' && (
+          <>
+            <div className="type-tabs" aria-label="内容类型筛选">
+              {[
+                { id: 'all', label: '全部' },
+                { id: 'image', label: '图片' },
+                { id: 'text', label: '文字' },
+                { id: 'link', label: '链接' },
+              ].map((typeOption) => (
+                <button
+                  key={typeOption.id}
+                  className={`toolbar-chip ${activeType === typeOption.id ? 'is-active' : ''}`}
+                  type="button"
+                  onClick={() => setActiveType(typeOption.id)}
+                >
+                  {typeOption.label}
+                </button>
+              ))}
+            </div>
 
-        <div className="tag-strip" aria-label="标签筛选">
-          {availableTags.map((tag) => (
-            <button
-              key={tag}
-              className={`toolbar-chip ${activeTag === tag ? 'is-active' : ''}`}
-              type="button"
-              onClick={() => setActiveTag(tag)}
-            >
-              #{tag}
-            </button>
-          ))}
-        </div>
+            <div className="tag-strip" aria-label="标签筛选">
+              {availableTags.map((tag) => (
+                <button
+                  key={tag}
+                  className={`toolbar-chip ${activeTag === tag ? 'is-active' : ''}`}
+                  type="button"
+                  onClick={() => setActiveTag(tag)}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         {statusMessage && <p className="status-line">{statusMessage}</p>}
       </section>
 
-      {loadingEntries ? (
+      {loadingData ? (
         <section className="globe-stage stage-placeholder">正在加载内容...</section>
+      ) : viewMode === 'projects' ? (
+        <ProjectsView
+          projects={enrichedProjects}
+          selectedProject={selectedProject}
+          onSelectProject={setActiveProjectId}
+          onBack={() => setActiveProjectId('')}
+          onSelectEntry={setSelectedEntry}
+          onCreateProject={openCreateProject}
+          onCreateEntry={openComposerForType}
+        />
       ) : viewMode === 'globe' ? (
         <section className="globe-stage">
           <GlobeScene entries={filteredEntries} onSelect={setSelectedEntry} />
@@ -1284,11 +1713,16 @@ function App() {
 
       {authOpen && supabaseEnabled && (
         <div className="overlay" role="presentation" onClick={() => setAuthOpen(false)}>
-          <div className="modal auth-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+          <div
+            className="modal auth-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="modal-header">
               <div>
                 <p className="eyebrow">Supabase Auth</p>
-                <h2>{authMode === 'signin' ? '登录后上传' : '创建你的上传账号'}</h2>
+                <h2>{authMode === 'signin' ? '登录后开始记录' : '创建你的上传账号'}</h2>
               </div>
               <button className="ghost-button" type="button" onClick={() => setAuthOpen(false)}>
                 关闭
@@ -1346,13 +1780,71 @@ function App() {
         </div>
       )}
 
+      {projectModalOpen && (
+        <div className="overlay" role="presentation" onClick={closeProjectModal}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Create Project</p>
+                <h2>新建一个独立项目</h2>
+              </div>
+              <button className="ghost-button" type="button" onClick={closeProjectModal}>
+                关闭
+              </button>
+            </div>
+
+            <form className="composer-form" onSubmit={handleCreateProject}>
+              <label className="field">
+                <span>项目名称</span>
+                <input
+                  value={projectForm.name}
+                  onChange={(event) => handleProjectChange('name', event.target.value)}
+                  placeholder="比如：个人网站改版、旅行计划、作品集整理"
+                />
+              </label>
+
+              <label className="field">
+                <span>项目说明（可选）</span>
+                <textarea
+                  rows="4"
+                  value={projectForm.summary}
+                  onChange={(event) => handleProjectChange('summary', event.target.value)}
+                  placeholder="简单写一下这个项目要记录什么。"
+                ></textarea>
+              </label>
+
+              {projectError && <p className="form-error">{projectError}</p>}
+
+              <div className="form-actions">
+                <button className="ghost-button" type="button" onClick={closeProjectModal}>
+                  取消
+                </button>
+                <button className="primary-button" type="submit" disabled={projectSubmitting}>
+                  {projectSubmitting ? '创建中...' : '创建项目'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {composerOpen && (
         <div className="overlay" role="presentation" onClick={closeComposer}>
           <div className="modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <p className="eyebrow">{isEditingComposer ? 'Edit your words' : 'Create something warm'}</p>
-                <h2>{isEditingComposer ? '改改这段文字' : composerTypeMeta[form.type].heading}</h2>
+                <p className="eyebrow">
+                  {form.projectId
+                    ? isEditingComposer
+                      ? 'Edit Project Progress'
+                      : 'Record Project Progress'
+                    : isEditingComposer
+                      ? 'Edit Home Entry'
+                      : 'Create Home Entry'}
+                </p>
+                <h2>{isEditingComposer ? '编辑这条记录' : composerTypeMeta[form.type].heading}</h2>
+                {composerProject && <p className="context-note">当前项目：{composerProject.name}</p>}
+                {!composerProject && !isEditingComposer && <p className="context-note">这条内容会显示在首页里。</p>}
               </div>
               <button className="ghost-button" type="button" onClick={closeComposer}>
                 关闭
@@ -1371,7 +1863,7 @@ function App() {
 
               {form.type === 'image' && (
                 <label className="field">
-                  <span>图片文件</span>
+                  <span>{isEditingComposer ? '图片文件（不选则保留原图）' : '图片文件'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -1427,7 +1919,13 @@ function App() {
                   取消
                 </button>
                 <button className="primary-button" type="submit" disabled={submitting}>
-                  {submitting ? '保存中...' : '放进首页'}
+                  {submitting
+                    ? '保存中...'
+                    : isEditingComposer
+                      ? '保存修改'
+                      : form.projectId
+                        ? '记录进展'
+                        : '放进首页'}
                 </button>
               </div>
             </form>
@@ -1456,13 +1954,25 @@ function App() {
               {getDisplayTitle(selectedEntry) && <h2>{getDisplayTitle(selectedEntry)}</h2>}
               {selectedEntry.content && <p className="detail-content">{selectedEntry.content}</p>}
 
+              {selectedEntry.projectId && projectsById.get(selectedEntry.projectId) && (
+                <button
+                  className="project-link-pill"
+                  type="button"
+                  onClick={() => {
+                    setSelectedEntry(null)
+                    setViewMode('projects')
+                    setActiveProjectId(selectedEntry.projectId)
+                  }}
+                >
+                  所属项目：{projectsById.get(selectedEntry.projectId).name}
+                </button>
+              )}
+
               {canManageSelectedEntry && (
                 <div className="detail-actions">
-                  {selectedEntry.type === 'text' && (
-                    <button className="ghost-button" type="button" onClick={() => openTextEditor(selectedEntry)}>
-                      编辑文字
-                    </button>
-                  )}
+                  <button className="ghost-button" type="button" onClick={() => openEntryEditor(selectedEntry)}>
+                    编辑记录
+                  </button>
                   <button
                     className="danger-button"
                     type="button"
@@ -1490,6 +2000,8 @@ function App() {
                       type="button"
                       onClick={() => {
                         setSelectedEntry(null)
+                        setViewMode('wall')
+                        setActiveProjectId('')
                         setActiveTag(tag)
                       }}
                     >
