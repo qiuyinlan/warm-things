@@ -657,15 +657,20 @@
   inset: 0;
   z-index: 20;
   display: grid;
-  place-items: center;
+  justify-items: center;
+  align-items: center;
   padding: 1.5rem;
+  overflow-y: auto;
   background: rgba(33, 23, 17, 0.44);
   backdrop-filter: blur(12px);
 }
 
 .modal,
 .lightbox {
+  position: relative;
   width: min(100%, 62rem);
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
   border-radius: 32px;
   background: #fffaf6;
   border: 1px solid rgba(178, 145, 115, 0.2);
@@ -827,6 +832,10 @@
 }
 
 @media (max-width: 960px) {
+  .overlay {
+    align-items: start;
+  }
+
   .lightbox {
     grid-template-columns: 1fr;
   }
@@ -842,6 +851,10 @@
 }
 
 @media (max-width: 640px) {
+  .overlay {
+    padding: 0.85rem;
+  }
+
   .shell {
     padding: 16px 12px 40px;
   }
@@ -922,6 +935,7 @@
   .modal,
   .lightbox {
     border-radius: 24px;
+    max-height: calc(100vh - 1.7rem);
   }
 
   .form-actions,
