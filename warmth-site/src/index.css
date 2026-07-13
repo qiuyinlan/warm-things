@@ -19,11 +19,13 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: hidden;
 }
 
 body {
   margin: 0;
   min-width: 320px;
+  overflow-x: hidden;
 }
 
 body,
@@ -52,4 +54,5 @@ a {
 #root {
   width: min(100%, 1360px);
   margin: 0 auto;
+  overflow-x: hidden;
 }
