@@ -15,6 +15,14 @@ import './App.css'
 const entriesStorageKey = 'warmth-site-entries-v2'
 const projectsStorageKey = 'warmth-site-projects-v1'
 const legacyEntriesStorageKey = 'warmth-site-entries'
+const musicPreferenceKey = 'warmth-site-music-enabled'
+
+const musicChords = [
+  [261.63, 329.63, 392],
+  [293.66, 349.23, 440],
+  [246.94, 329.63, 392],
+  [220, 293.66, 369.99],
+]
 
 const defaultEntryForm = {
   type: 'image',
@@ -1006,6 +1014,168 @@ function ProjectsView({
   )
 }
 
+function playSoftChord(context, masterGain, frequencies) {
+  const now = context.currentTime
+
+  frequencies.forEach((frequency, index) => {
+    const oscillator = context.createOscillator()
+    const noteGain = context.createGain()
+
+    oscillator.type = index === 0 ? 'sine' : 'triangle'
+    oscillator.frequency.setValueAtTime(frequency, now)
+    oscillator.detune.setValueAtTime(index * 3, now)
+
+    noteGain.gain.setValueAtTime(0, now)
+    noteGain.gain.linearRampToValueAtTime(0.16, now + 0.8)
+    noteGain.gain.exponentialRampToValueAtTime(0.001, now + 4.8)
+
+    oscillator.connect(noteGain)
+    noteGain.connect(masterGain)
+    oscillator.start(now)
+    oscillator.stop(now + 5)
+  })
+}
+
+function BackgroundMusicControl() {
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem(musicPreferenceKey) === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [needsGesture, setNeedsGesture] = useState(false)
+  const musicRef = useRef({
+    context: null,
+    intervalId: 0,
+    masterGain: null,
+    chordIndex: 0,
+  })
+
+  const stopMusic = () => {
+    const currentMusic = musicRef.current
+
+    if (currentMusic.intervalId) {
+      window.clearInterval(currentMusic.intervalId)
+    }
+
+    if (currentMusic.context) {
+      currentMusic.context.close()
+    }
+
+    musicRef.current = {
+      context: null,
+      intervalId: 0,
+      masterGain: null,
+      chordIndex: 0,
+    }
+    setIsPlaying(false)
+  }
+
+  const startMusic = async () => {
+    if (musicRef.current.context) {
+      return
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext
+
+    if (!AudioContextClass) {
+      setNeedsGesture(true)
+      return
+    }
+
+    const context = new AudioContextClass()
+    const masterGain = context.createGain()
+
+    masterGain.gain.setValueAtTime(0.035, context.currentTime)
+    masterGain.connect(context.destination)
+
+    if (context.state === 'suspended') {
+      await context.resume()
+    }
+
+    if (context.state !== 'running') {
+      await context.close()
+      throw new Error('需要点击后才能播放音乐')
+    }
+
+    const playNextChord = () => {
+      const chord = musicChords[musicRef.current.chordIndex % musicChords.length]
+      musicRef.current.chordIndex += 1
+      playSoftChord(context, masterGain, chord)
+    }
+
+    musicRef.current = {
+      context,
+      intervalId: window.setInterval(playNextChord, 4200),
+      masterGain,
+      chordIndex: 0,
+    }
+
+    playNextChord()
+    setIsPlaying(true)
+    setNeedsGesture(false)
+  }
+
+  useEffect(() => {
+    if (!enabled) {
+      stopMusic()
+      return undefined
+    }
+
+    let cancelled = false
+
+    startMusic().catch(() => {
+      if (!cancelled) {
+        setNeedsGesture(true)
+        setIsPlaying(false)
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    return () => {
+      stopMusic()
+    }
+  }, [])
+
+  const handleToggleMusic = async () => {
+    if (isPlaying) {
+      stopMusic()
+      setEnabled(false)
+      setNeedsGesture(false)
+      window.localStorage.setItem(musicPreferenceKey, 'false')
+      return
+    }
+
+    setEnabled(true)
+    window.localStorage.setItem(musicPreferenceKey, 'true')
+
+    try {
+      await startMusic()
+    } catch {
+      setNeedsGesture(true)
+    }
+  }
+
+  return (
+    <button
+      className={`music-toggle ${isPlaying ? 'is-playing' : ''}`}
+      type="button"
+      onClick={handleToggleMusic}
+      aria-pressed={isPlaying}
+    >
+      <span className="music-dot" aria-hidden="true"></span>
+      {isPlaying ? '暂停音乐' : needsGesture || enabled ? '开启音乐' : '音乐'}
+    </button>
+  )
+}
+
 function App() {
   const [initialLocalData] = useState(() => loadLocalData())
   const [entries, setEntries] = useState(initialLocalData.entries)
@@ -1561,6 +1731,7 @@ function App() {
     <div className="shell">
       <div className="glow glow-left" aria-hidden="true"></div>
       <div className="glow glow-right" aria-hidden="true"></div>
+      <BackgroundMusicControl />
 
       <header className="topbar">
         <div className="view-switch">
