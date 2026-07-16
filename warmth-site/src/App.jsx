@@ -1180,6 +1180,7 @@ function App() {
   const [initialLocalData] = useState(() => loadLocalData())
   const [entries, setEntries] = useState(initialLocalData.entries)
   const [projects, setProjects] = useState(initialLocalData.projects)
+  const [dataMode, setDataMode] = useState(supabaseEnabled ? 'supabase' : 'local')
   const [activeTag, setActiveTag] = useState('全部')
   const [activeType, setActiveType] = useState('all')
   const [viewMode, setViewMode] = useState('globe')
@@ -1204,6 +1205,7 @@ function App() {
   const [authError, setAuthError] = useState('')
   const [authSuccess, setAuthSuccess] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
+  const isUsingSupabase = dataMode === 'supabase'
 
   useEffect(() => {
     if (!supabaseEnabled) {
@@ -1231,19 +1233,20 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (supabaseEnabled) {
+    if (isUsingSupabase) {
       return
     }
 
     window.localStorage.setItem(entriesStorageKey, JSON.stringify(entries))
     window.localStorage.setItem(projectsStorageKey, JSON.stringify(projects))
-  }, [entries, projects])
+  }, [entries, isUsingSupabase, projects])
 
   useEffect(() => {
     if (!supabaseEnabled) {
       const localData = loadLocalData()
       setEntries(localData.entries)
       setProjects(localData.projects)
+      setDataMode('local')
       setLoadingData(false)
       return
     }
@@ -1266,10 +1269,12 @@ function App() {
         const localData = loadLocalData()
         setEntries(localData.entries)
         setProjects(localData.projects)
-        setStatusMessage('Supabase 还没有完全配好，先显示本地示例。')
+        setDataMode('local')
+        setStatusMessage('Supabase schema 还没同步完整，已自动切回本地模式。')
       } else {
         setEntries((entryResult.data ?? []).map(toEntry))
         setProjects((projectResult.data ?? []).map(toProject))
+        setDataMode('supabase')
         setStatusMessage('')
       }
 
@@ -1377,7 +1382,7 @@ function App() {
   }
 
   const openComposerForType = (type, projectId = '') => {
-    if (supabaseEnabled && !session) {
+    if (isUsingSupabase && !session) {
       setAuthOpen(true)
       return
     }
@@ -1394,7 +1399,7 @@ function App() {
   }
 
   const openEntryEditor = (entry) => {
-    if (supabaseEnabled && !session) {
+    if (isUsingSupabase && !session) {
       setAuthOpen(true)
       return
     }
@@ -1416,7 +1421,7 @@ function App() {
   }
 
   const openCreateProject = () => {
-    if (supabaseEnabled && !session) {
+    if (isUsingSupabase && !session) {
       setAuthOpen(true)
       return
     }
@@ -1472,7 +1477,7 @@ function App() {
   }
 
   const handleSignOut = async () => {
-    if (!supabaseEnabled) {
+    if (!isUsingSupabase) {
       return
     }
 
@@ -1503,7 +1508,7 @@ function App() {
         createdAt: new Date().toISOString(),
       })
 
-      if (supabaseEnabled && session) {
+      if (isUsingSupabase && session) {
         const { data, error: insertError } = await supabase
           .from('projects')
           .insert({
@@ -1565,7 +1570,7 @@ function App() {
       let imageUrl = ''
 
       if (form.type === 'image' && form.file) {
-        if (supabaseEnabled && session) {
+        if (isUsingSupabase && session) {
           const safeFileName = sanitizeFileName(form.file.name)
           const filePath = `${session.user.id}/${Date.now()}-${generateId()}-${safeFileName}`
           const { error: uploadError } = await supabase.storage
@@ -1601,7 +1606,7 @@ function App() {
         createdAt,
       })
 
-      if (supabaseEnabled && session) {
+      if (isUsingSupabase && session) {
         if (isEditingEntry) {
           const { data, error: updateError } = await supabase
             .from('entries')
@@ -1671,7 +1676,7 @@ function App() {
           ? '这条记录已经更新好了。'
           : isProjectEntry
             ? '项目进展已经记下来了。'
-            : supabaseEnabled
+            : isUsingSupabase
               ? '首页内容已同步到云端。'
               : '首页内容已保存在当前浏览器。',
       )
@@ -1695,7 +1700,7 @@ function App() {
     setDeletingEntryId(entry.id)
 
     try {
-      if (supabaseEnabled && session && entry.userId === session.user.id) {
+      if (isUsingSupabase && session && entry.userId === session.user.id) {
         const { error: deleteError } = await supabase
           .from('entries')
           .delete()
@@ -1724,7 +1729,7 @@ function App() {
   }
 
   const canManageSelectedEntry =
-    !!selectedEntry && (!supabaseEnabled || (!!session && selectedEntry.userId === session.user.id))
+    !!selectedEntry && (!isUsingSupabase || (!!session && selectedEntry.userId === session.user.id))
   const isEditingComposer = editingEntryId !== null
 
   return (
@@ -1765,7 +1770,7 @@ function App() {
         </div>
 
         <div className="topbar-actions">
-          {supabaseEnabled ? (
+          {isUsingSupabase ? (
             session ? (
               <>
                 <span className="session-chip">{session.user.email}</span>
@@ -1882,7 +1887,7 @@ function App() {
         <FlatWall entries={filteredEntries} onSelect={setSelectedEntry} />
       )}
 
-      {authOpen && supabaseEnabled && (
+      {authOpen && isUsingSupabase && (
         <div className="overlay" role="presentation" onClick={() => setAuthOpen(false)}>
           <div
             className="modal auth-modal"
@@ -2123,7 +2128,6 @@ function App() {
             <div className="lightbox-copy">
               <p className="eyebrow">{formatDate(selectedEntry.createdAt)}</p>
               {getDisplayTitle(selectedEntry) && <h2>{getDisplayTitle(selectedEntry)}</h2>}
-              {selectedEntry.content && <p className="detail-content">{selectedEntry.content}</p>}
 
               {selectedEntry.projectId && projectsById.get(selectedEntry.projectId) && (
                 <button
@@ -2154,6 +2158,8 @@ function App() {
                   </button>
                 </div>
               )}
+
+              {selectedEntry.content && <p className="detail-content">{selectedEntry.content}</p>}
 
               {selectedEntry.type === 'link' && (
                 <a className="link-button" href={selectedEntry.linkUrl} target="_blank" rel="noreferrer">
